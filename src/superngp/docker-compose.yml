@@ -1,0 +1,187 @@
+# ============================================================
+# SuperNGP 2.0.41 for TOS 7 (#1082)
+# - Upstream: https://github.com/MatrixSeven/SuperNGP
+#   (AGPL-3.0-only, see upstream-LICENSE.txt; LICENSE 34,523 B,
+#   sha256 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0.
+#   "GNU AFFERO GENERAL PUBLIC LICENSE Version 3").
+#   Public, non-fork, non-archived, default branch master,
+#   created 2026-12-19, pushed 2026-12-23, 7 stars.
+# - Image: matrixseven/superngp:2.0.41 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-23:
+#   index digest
+#   sha256:7f2c3e055e041aeb5001aa0a9e8efb468b20314d85200481bd294137263c9609,
+#   amd64 96,655,135 B
+#   sha256:f461e2a71ae9c8b8be79c30cef46ca7331fefe972e75b1bb3c74455ecd435417,
+#   arm64 94,873,422 B
+#   sha256:134af64d1f4578d952b2589c6b46967e020786bf8bc176280ec1a9b0335d2e50;
+#   both arches active, last_pushed 2026-12-23T09:06:41Z.
+#   The version tag 2.0.41 is pinned; latest is the same digest
+#   but is never used. Tags 2.0.42 / 2.0.43 carry arch-suffixed
+#   tags only and are not used.
+# - Image config (both arches, identical except created):
+#   User null (root by default), Entrypoint
+#   ["/usr/local/bin/master-entrypoint.sh"], Cmd null,
+#   WorkingDir /opt/superngp, ExposedPorts 8080/tcp only,
+#   Volumes none, Healthcheck none, Env PATH only.
+#   OCI labels: version v2.0.41, licenses AGPL-3.0-only,
+#   source https://github.com/MatrixSeven/SuperNGP.
+# - Build: the 2.0.41 image is built from commit
+#   5b1d1dfb1c9d (2026-12-23 09:03 UTC) on debian:bookworm-slim.
+#   The Dockerfile only adds ca-certificates, tzdata, rpm,
+#   rpm2cpio, cpio and zip. /bin/sh (dash) exists. There is NO
+#   bash, curl, wget, python3 or nc, and no tini (master stage).
+# - Stock entrypoint (/usr/local/bin/master-entrypoint.sh,
+#   verbatim at 2.0.41): #!/bin/sh, set -eu, branches only on
+#   backup | reset-password, otherwise
+#   exec master --listen :8080 --data-dir /data
+#   --artifacts-dir /opt/superngp/bin
+#   --public-url "${NGP_PUBLIC_URL:-}" "$@".
+#   No chown, no privilege drop, no writes outside /data.
+# - Master (Go binary, cmd/master/main.go): --data-dir holds
+#   master.db (SQLite, 0600), openresty/ and releases/. ALL
+#   writes stay under --data-dir. ArtifactsDir
+#   (/opt/superngp/bin) is read-only. HOME is not used.
+#   /tmp is not used. /proc and /sys are not used by Master
+#   (only Worker-side code reads /proc; Master does not).
+#   --listen :8080 is above 1024, so a non-root user can bind it.
+#   --version prints the version (v2.0.41 expected; the
+#   bootcheck measures it).
+# - Non-root: the stock entrypoint does no chown and no
+#   privilege drop, so it runs as-is under user 1000:1000
+#   once /data is writable by uid 1000. The inline wrapper
+#   below only adds the D18 live-dir fallback: when /data is
+#   not writable (review lab creates appdata root-owned),
+#   it falls back to /tmp/superngp-live and re-implements
+#   the stock launch line with DATA_DIR swapped. On a normal
+#   install it hands over to the stock entrypoint untouched.
+# - First-run password: on first initialisation Master
+#   generates a random admin password and prints it ONCE to
+#   stdout ("Super NGP 首次初始化 / 管理员帐号: admin /
+#   初始密码: <pw> / 密码仅显示一次…"). It is not regenerated
+#   or re-shown on restart. Default admin name is admin.
+#   Change it in the Web UI under 告警与设置 → 系统设置 →
+#   访问安全. Reset with: master reset-password --data-dir /data.
+#   No secret is baked into this file (F10).
+# - Endpoints: GET /healthz needs no auth and returns
+#   {"status":"ok","version":...}. GET /readyz also checks
+#   the DB (SELECT 1 FROM objects ...). The Web UI (React
+#   SPA) is served at /. TOS "Open" goes to http://NAS:19697.
+# - External connections (C8, verified from upstream source):
+#   no telemetry. No version check or auto-update check by
+#   SuperNGP itself. Master checks and downloads the official
+#   OpenResty packages daily (openresty.org/package/centos/9/,
+#   stored under /data/openresty). ACME certificates are used
+#   only when the user configures them (Let's Encrypt,
+#   HTTP-01 / DNS-01; DNS via Alibaba Cloud / Tencent DNSPod
+#   APIs only when the user configures them). GeoIP databases
+#   download only from a user-configured HTTPS URL. Bark /
+#   Webhook notifications only when the user configures them.
+#   WeChat login is enabled only via NGP_WECHAT_* env vars,
+#   which this package does not set, so it is disabled.
+#   No Worker is connected (Master only).
+# - Function: a self-hosted Nginx / OpenResty management
+#   panel for individuals and small teams. Domains, site
+#   publishing, ACME certificate auto-renewal and distribution.
+#   Master stores in SQLite, single container, public port
+#   8080 only. The Worker uses host network, so it is NOT
+#   shipped (Master only).
+# - Healthcheck: the image ships no curl / wget / bash /
+#   python3, so the probe inspects /proc/net/tcp +
+#   /proc/net/tcp6 for a LISTEN socket on 8080 (0x1F90).
+#   Go binds :8080 dual-stack, so the socket usually shows
+#   in tcp6, not tcp — both files must be checked, or the
+#   probe misses a healthy server. TOS real containers HAVE
+#   /proc; that is the premise. If /proc were absent the
+#   healthcheck would fail but the app itself still runs
+#   (Master does not use /proc).
+# - /tmp is intentionally NOT bind-mounted: the image's own
+#   /tmp stays writable for the live-dir fallback even if a
+#   TOS /tmp volume were root-owned in the review lab.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: matrixseven/superngp:2.0.41
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      - TZ=UTC
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    ports:
+      - "19697:8080"
+    # Inline entrypoint (boot-checked runtime text, see the
+    # bootcheck script test_superngp_nonroot.sh).
+    # Runs as uid 1000 under /bin/sh (dash — the image has
+    # no bash, so no bashisms: no [[ ]], no arrays, no
+    # process substitution). On a normal install it only
+    # probes /data and hands over to the stock
+    # /usr/local/bin/master-entrypoint.sh, which starts
+    # master as the current user. Only when /data is not
+    # writable (D18: review lab creates appdata root-owned)
+    # does it fall back to a live dir under /tmp and
+    # re-implement the stock launch line with DATA_DIR
+    # swapped. NGP_PUBLIC_URL is not set by this package;
+    # the stock entrypoint treats it as empty by default.
+    # In this block, $$ is a literal dollar (TOS interpolation).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        #!/bin/sh
+        # SuperNGP 2.0.41 inline entrypoint.
+        set -eu
+        export HOME=/tmp
+        # DATA_DIR probe: the review lab creates appdata
+        # root-owned (D18 pattern), so fall back to a live dir
+        # under /tmp when /data is not writable. On a normal
+        # install /data is used.
+        if touch /data/.wprobe 2>/dev/null; then
+          rm -f /data/.wprobe
+          DATA_DIR=/data
+          LIVE_MODE=0
+        else
+          DATA_DIR=/tmp/superngp-live
+          LIVE_MODE=1
+          mkdir -p "$$DATA_DIR"
+          # Take in readable existing data first, so an
+          # upgrade keeps its settings and admin account.
+          # cp -a copies the source dir mode too, so re-add
+          # write permission right after (HabitTrove trap:
+          # a 555 source would make the live dir read-only).
+          if [ -r /data/master.db ] && [ ! -e "$$DATA_DIR/master.db" ]; then
+            cp -a /data/master.db "$$DATA_DIR/"
+          fi
+          chmod -R u+w "$$DATA_DIR"
+        fi
+        # Normal path: hand over to the stock entrypoint,
+        # which starts master as the current user (uid 1000,
+        # no chown, no privilege drop).
+        if [ "$$LIVE_MODE" = "0" ]; then
+          exec /usr/local/bin/master-entrypoint.sh
+        fi
+        # Live-dir path only: re-implement the stock launch
+        # line with DATA_DIR swapped (same flags as the
+        # stock entrypoint, NGP_PUBLIC_URL empty by default).
+        exec /usr/local/bin/master --listen :8080 --data-dir "$$DATA_DIR" --artifacts-dir /opt/superngp/bin --public-url "$${NGP_PUBLIC_URL:-}"
+    # Healthcheck: the image ships no curl / wget / bash /
+    # python3, so probe /proc/net/tcp + /proc/net/tcp6 for a
+    # LISTEN socket on 8080 (0x1F90, state 0A). Go binds
+    # :8080 dual-stack, so the socket usually appears in
+    # tcp6; checking tcp alone would miss it.
+    # Premise: TOS real containers have /proc. Without
+    # /proc this probe fails, but the app itself still runs
+    # (Master does not use /proc).
+    healthcheck:
+      test: ["CMD-SHELL", "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$2 ~ /:1F90$/ && $4 == \"0A\" {f=1} END {exit !f}'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 19697
+    protocol: http
